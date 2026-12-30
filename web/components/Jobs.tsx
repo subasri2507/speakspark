@@ -10,13 +10,15 @@ const SAMPLES = [
   { title: "Data Analyst Intern", text: "Six-month internship. The interview includes a short presentation. You will clean data, build charts and share findings." },
 ];
 
-export function Jobs({ onChallenge }: { onChallenge: () => Promise<void> }) {
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
+export type Job = { title: string; text: string };
+
+export function Jobs({ shared, onChallenge }: { shared: Job | null; onChallenge: () => Promise<void> }) {
+  const [title, setTitle] = useState(shared?.title ?? "");
+  const [text, setText] = useState(shared?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
-  async function practise(job: { title: string; text: string }) {
+  async function practise(job: Job) {
     setBusy(true);
     setMessage("");
     try {

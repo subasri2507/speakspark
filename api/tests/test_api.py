@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import ai, main
+from app import ai, config, main
 from app import db as database
 from app.db import Base, SessionLocal, engine
 from app.evaluate import evaluate, placement_level
@@ -42,14 +42,15 @@ def codes(monkeypatch):
 
 
 @pytest.fixture
-def client(clock, codes):
+def client(clock, codes, monkeypatch):
+    monkeypatch.setattr(config, "DEMO", False)
     Base.metadata.drop_all(engine)
     main.setup_database()
     return TestClient(main.app)
 
 
 def sign_in(client, codes, email="asha@example.com", born="2005-03-01"):
-    assert client.post("/auth/request-code", json={"email": email}).status_code == 204
+    assert client.post("/auth/request-code", json={"email": email}).status_code == 200
     code = codes[email]
     assert client.post("/auth/verify", json={"email": email, "code": code}).status_code == 204
     if born:
@@ -75,6 +76,18 @@ def say(client, challenge_id, text=GOOD, **extra):
 def test_only_registered_colleges(client):
     reply = client.post("/auth/request-code", json={"email": "a@gmail.com"})
     assert reply.status_code == 400
+
+
+def test_demo_mode_shows_the_code_for_any_email(client, monkeypatch):
+    monkeypatch.setattr(config, "DEMO", True)
+    email = "someone@gmail.com"
+    code = client.post("/auth/request-code", json={"email": email}).json()["demo_code"]
+    assert client.post("/auth/verify", json={"email": email, "code": code}).status_code == 204
+
+
+def test_the_code_is_never_shown_outside_demo_mode(client):
+    reply = client.post("/auth/request-code", json={"email": "asha@example.com"})
+    assert reply.json() == {"demo_code": None}
 
 
 def test_wrong_codes_run_out(client, codes):
@@ -245,6 +258,160 @@ def test_old_transcripts_are_deleted_but_scores_stay(student, clock):
         main.delete_old_data(db)
         assert db.query(Answer).one().transcript is None
         assert db.query(Feedback).one().score > 0
+
+
+def test_level_up_badges_and_weekly_report(student, clock):
+    with SessionLocal() as db:
+        db.query(User).one().level = "A2"
+        db.commit()
+    results = []
+    for _ in range(10):
+        clock.forward(days=1)
+        student.post("/challenges")
+        results.append(say(student, first(student)["id"]).json())
+    assert results[0]["score"] >= 75
+    assert results[0]["badges"] == ["first_answer"]
+    assert results[6]["badges"] == ["streak_7"]
+    assert [r["new_level"] for r in results] == [None] * 9 + ["B1"]
+    progress = student.get("/progress").json()
+    assert progress["level"] == "B1" and "ten_answers" in progress["badges"]
+    assert progress["this_week"]["answers"] == 7 and progress["last_week"]["answers"] == 3
+    clock.forward(days=1)
+    student.post("/challenges")
+    assert say(student, first(student)["id"]).json()["new_level"] is None  # counting restarts
+
+
+# ---------- student rooms ----------
+
+
+@pytest.fixture
+def ravi(student, codes):
+    other = TestClient(main.app)
+    sign_in(other, codes, "ravi@example.com")
+    return other
+
+
+def texts(client):
+    return [m["text"] for m in client.get("/rooms/lounge/messages").json()]
+
+
+def post(client, text):
+    return client.post("/rooms/lounge/messages", json={"text": text})
+
+
+def test_rooms_deliver_messages_without_revealing_identity(student, ravi):
+    assert post(student, "Hello everyone").status_code == 204
+    [message] = ravi.get("/rooms/lounge/messages").json()
+    assert message == {"id": 1, "nickname": "Asha", "text": "Hello everyone", "mine": False}
+    assert ravi.get("/rooms/today/messages").json() == []
+
+
+@pytest.mark.parametrize("text", ["you bitch", "call me 98765 43210", "see https://x.co", "a@b.com"])
+def test_unsafe_messages_are_not_delivered(student, ravi, text):
+    assert post(student, text).status_code == 400
+    assert texts(ravi) == []
+
+
+def test_ordinary_words_are_allowed(student):
+    assert post(student, "I got 85 percent in class 12 and the assessment was hard").status_code == 204
+
+
+def test_block_works_both_ways(student, ravi):
+    post(student, "one")
+    post(ravi, "two")
+    message = ravi.get("/rooms/lounge/messages").json()[0]["id"]
+    assert ravi.post(f"/room-messages/{message}/block").status_code == 204
+    assert texts(ravi) == ["two"] and texts(student) == ["one"]
+    ravi.delete("/me/blocks")
+    assert texts(ravi) == ["one", "two"]
+
+
+def test_rooms_are_for_adults(client, codes):
+    sign_in(client, codes, born="2010-01-01")
+    with SessionLocal() as db:
+        db.query(User).one().parent_consent_at = main.now()
+        db.commit()
+    assert client.get("/rooms").status_code == 403
+
+
+def test_room_speed_limit(student):
+    assert [post(student, "hi").status_code for _ in range(9)] == [204] * 8 + [429]
+
+
+def test_ai_moderation(student, ravi, provider):
+    replies, _ = provider
+    replies.update(one='{"safe": false}')
+    assert post(student, "subtle insult").status_code == 400
+    assert texts(ravi) == []
+
+
+# ---------- faculty ----------
+
+
+@pytest.fixture
+def teacher(student, codes):
+    client = TestClient(main.app)
+    sign_in(client, codes, "teacher@example.com", "1985-01-01")
+    with SessionLocal() as db:
+        db.query(User).filter_by(email="teacher@example.com").one().role = "faculty"
+        db.commit()
+    client.post("/classes", json={"name": "CSE A"})
+    return client
+
+
+def test_reports_hide_a_message_until_faculty_decide(student, ravi, teacher):
+    post(student, "a mean message")
+    message = ravi.get("/rooms/lounge/messages").json()[0]["id"]
+    for _ in range(2):  # the same student counts once
+        ravi.post(f"/room-messages/{message}/report")
+    assert texts(ravi) == ["a mean message"]
+    teacher.post(f"/room-messages/{message}/report")
+    assert texts(ravi) == []
+    assert ravi.get("/reports").status_code == 403
+    assert teacher.get("/reports").json()[0]["text"] == "a mean message"
+    assert teacher.post(f"/reports/{message}", json={"action": "keep"}).status_code == 204
+    assert texts(ravi) == ["a mean message"] and teacher.get("/reports").json() == []
+    teacher.post(f"/reports/{message}", json={"action": "ban"})
+    assert texts(ravi) == [] and post(student, "again").status_code == 403
+
+
+def test_class_challenge_and_dashboard(student, ravi, teacher):
+    group = teacher.get("/classes").json()[0]
+    assert student.post("/classes/join", json={"code": "WRONG"}).status_code == 404
+    for client in (student, ravi):
+        assert client.post("/classes/join", json={"code": group["join_code"].lower()}).status_code == 204
+    with SessionLocal() as db:
+        for user in db.query(User):
+            user.level = "A2"
+        db.commit()
+    prompt = "Describe your final-year project."
+    sent = teacher.post(f"/classes/{group['id']}/challenges", json={"prompt": prompt})
+    assert sent.json() == {"sent": 2} and first(student)["prompt"] == prompt
+    say(student, first(student)["id"], "I am having " + GOOD)
+
+    report = teacher.get(f"/classes/{group['id']}/dashboard").json()
+    by_email = {row["email"]: row for row in report["students"]}
+    assert by_email["asha@example.com"]["answers"] == 1
+    assert not by_email["asha@example.com"]["inactive"] and by_email["ravi@example.com"]["inactive"]
+    assert report["mistakes"] == []  # one student's words are not shown
+    say(ravi, first(ravi)["id"], "I am having " + GOOD)
+    report = teacher.get(f"/classes/{group['id']}/dashboard").json()
+    assert report["mistakes"][0]["students"] == 2
+    assert "library" not in str(report)
+
+    assert student.get(f"/classes/{group['id']}/dashboard").status_code == 403
+    student.delete(f"/classes/{group['id']}/membership")
+    assert len(teacher.get(f"/classes/{group['id']}/dashboard").json()["students"]) == 1
+
+
+def test_csv_cannot_run_formulas(student, teacher):
+    group = teacher.get("/classes").json()[0]
+    student.post("/classes/join", json={"code": group["join_code"]})
+    with SessionLocal() as db:
+        db.query(User).filter_by(email="asha@example.com").one().nickname = "=1+1"
+        db.commit()
+    text = teacher.get(f"/classes/{group['id']}/report.csv").text
+    assert "'=1+1" in text
 
 
 # ---------- AI, with a fake provider ----------

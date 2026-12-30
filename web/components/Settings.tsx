@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, messageOf, type Me } from "@/lib/api";
+
+type Class = { id: number; name: string };
 
 export function Settings({ me, onChange, onLeave }: { me: Me; onChange: () => Promise<void>; onLeave: () => void }) {
   const [first, setFirst] = useState(me.challenge_times[0] ?? "");
@@ -9,6 +11,15 @@ export function Settings({ me, onChange, onLeave }: { me: Me; onChange: () => Pr
   const [quietStart, setQuietStart] = useState(me.quiet_start);
   const [quietEnd, setQuietEnd] = useState(me.quiet_end);
   const [message, setMessage] = useState("");
+  const [classes, setClasses] = useState<Class[]>([]);
+  const [code, setCode] = useState("");
+  const [alerts, setAlerts] = useState<NotificationPermission | "none">("none");
+
+  const loadClasses = async () => setClasses(await api<Class[]>("/classes"));
+  useEffect(() => {
+    if ("Notification" in window) setAlerts(Notification.permission);
+    void run(loadClasses);
+  }, []);
 
   async function run(action: () => Promise<void>) {
     setMessage("");
@@ -56,6 +67,60 @@ export function Settings({ me, onChange, onLeave }: { me: Me; onChange: () => Pr
         <button>Save</button>
       </form>
       {message && <p className="notice" role="status">{message}</p>}
+      {alerts !== "none" && (
+        <>
+          <h2>Alerts</h2>
+          {alerts === "default" ? (
+            <button className="plain" onClick={async () => setAlerts(await Notification.requestPermission())}>
+              Show an alert when a challenge arrives
+            </button>
+          ) : (
+            <p className="note">
+              {alerts === "granted"
+                ? "Alerts are on while SpeakSpark is open in a tab."
+                : "Alerts are blocked in your browser's site settings."}
+            </p>
+          )}
+        </>
+      )}
+      <h2>Classes</h2>
+      <p className="note">Your teacher sees your email, scores and activity, but never your answers or chats.</p>
+      {classes.length > 0 && (
+        <ul className="list">
+          {classes.map((group) => (
+            <li key={group.id}>
+              <strong>{group.name}</strong>
+              <button className="plain" onClick={() => run(async () => {
+                await api(`/classes/${group.id}/membership`, "DELETE");
+                await loadClasses();
+              })}>
+                Leave
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="stack" onSubmit={(event) => {
+        event.preventDefault();
+        run(async () => {
+          await api("/classes/join", "POST", { code });
+          setCode("");
+          await loadClasses();
+          setMessage("You joined the class.");
+        });
+      }}>
+        <label htmlFor="class-code">Class code from your teacher</label>
+        <input id="class-code" required maxLength={8} autoCapitalize="characters" autoComplete="off"
+          value={code} onChange={(event) => setCode(event.target.value)} />
+        <button>Join class</button>
+      </form>
+      <h2>Student rooms</h2>
+      <button className="plain" onClick={() => run(async () => {
+        await api("/me/blocks", "DELETE");
+        setMessage("Everyone is unblocked.");
+      })}>
+        Unblock everyone
+      </button>
       <h2>Account</h2>
       <p className="note">Signed in as {me.email}</p>
       <div className="row">

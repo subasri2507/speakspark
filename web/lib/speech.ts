@@ -40,10 +40,10 @@ export const hush = () => {
 };
 
 const PROBLEMS: Record<string, string> = {
-  "not-allowed": "The microphone is blocked. Allow it in your browser's site settings.",
+  "not-allowed": "The microphone is blocked. Allow it in the browser's site settings, or open this page in Chrome or Edge.",
   "service-not-allowed": "Speech recognition is turned off in this browser.",
   "audio-capture": "No microphone was found.",
-  network: "Speech recognition needs an internet connection.",
+  network: "This browser could not reach its speech service. Open this page in Chrome or Edge, or type your answer.",
 };
 
 /** Starts listening. Call the returned function to stop; onDone then gets the full text. */

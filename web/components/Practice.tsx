@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  api, messageOf, type Challenge, type ChallengeList, type Result, type Spoken,
+  api, BADGES, messageOf, type Challenge, type ChallengeList, type Result, type Spoken,
 } from "@/lib/api";
 import { hush, say } from "@/lib/speech";
 import { AnswerBox } from "./AnswerBox";
@@ -158,6 +158,12 @@ function Feedback({ prompt, result, onNext }: Finished & { onNext: () => void })
           <div><dt>Streak</dt><dd>{result.streak} {result.streak === 1 ? "day" : "days"}</dd></div>
         </dl>
       </div>
+      {result.new_level && <p className="bubble">You moved up to level {result.new_level}!</p>}
+      {result.badges.length > 0 && (
+        <p className="badges">
+          New badge: {result.badges.map((kind) => <span key={kind}>{BADGES[kind] ?? kind}</span>)}
+        </p>
+      )}
       <p className="notice">{result.tip}</p>
       {result.grammar_fixes.length > 0 && (
         <>

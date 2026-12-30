@@ -13,7 +13,12 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("No connection. Check your internet and try again.", 0);
+    throw new ApiError(
+      navigator.onLine
+        ? "SpeakSpark isn't running. Start it again (start.bat on your computer), then retry."
+        : "You are offline. Check your internet and try again.",
+      0,
+    );
   }
   if (reply.status === 204) return undefined as T;
   const data = await reply.json().catch(() => null);
@@ -24,7 +29,9 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
         ? detail
         : reply.status === 422
           ? "Please check what you entered."
-          : "Something went wrong. Please try again.",
+          : data === null // not from our API: the web page works, but the API behind it does not answer
+            ? "The SpeakSpark API isn't running. Look at its window for an error, then retry."
+            : "Something went wrong. Please try again.",
       reply.status,
     );
   }
@@ -37,6 +44,8 @@ export const messageOf = (error: unknown) =>
 export type Me = {
   email: string;
   nickname: string;
+  role: "student" | "faculty";
+  adult: boolean;
   level: string | null;
   consented: boolean;
   needs_parent: boolean;
@@ -74,6 +83,8 @@ export type Result =
       streak: number;
       needs_voice: boolean;
       ai: boolean;
+      badges: string[];
+      new_level: string | null;
     }
   | {
       passed: false;
@@ -82,3 +93,12 @@ export type Result =
       tries_left: number;
       sample?: string;
     };
+
+export const BADGES: Record<string, string> = {
+  first_answer: "First answer",
+  ten_answers: "10 answers",
+  fifty_answers: "50 answers",
+  streak_7: "7-day streak",
+  streak_30: "30-day streak",
+  score_90: "Scored 90 or more",
+};

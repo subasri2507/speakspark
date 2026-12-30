@@ -17,6 +17,8 @@ def main() -> None:
     college.add_argument("domain", help="email domain, for example mycollege.edu.in")
     parent = commands.add_parser("parent-consent", help="record a parent's signed consent")
     parent.add_argument("email", help="the student's email")
+    teacher = commands.add_parser("make-faculty", help="turn an account into a faculty account")
+    teacher.add_argument("email", help="they must have signed in once")
     for name in ("add-keyword", "remove-keyword"):
         commands.add_parser(name).add_argument("word")
     args = parser.parse_args()
@@ -25,11 +27,14 @@ def main() -> None:
     with SessionLocal() as db:
         if args.command == "add-college":
             db.add(College(name=args.name, email_domain=args.domain.lower().lstrip("@")))
-        elif args.command == "parent-consent":
+        elif args.command in ("parent-consent", "make-faculty"):
             user = db.scalar(select(User).where(User.email == args.email.lower()))
             if not user:
-                raise SystemExit("No student has that email.")
-            user.parent_consent_at = now()
+                raise SystemExit("No account has that email. Ask them to sign in once first.")
+            if args.command == "parent-consent":
+                user.parent_consent_at = now()
+            else:
+                user.role = "faculty"
         else:
             word = " ".join(args.word.lower().split())
             found = db.get(Keyword, word)

@@ -2,9 +2,9 @@
   "name": "speakspark-web",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H localhost",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H localhost",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {

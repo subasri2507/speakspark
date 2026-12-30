@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import logging
 import re
 import secrets
@@ -8,20 +7,25 @@ from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
+from fastapi import Cookie, FastAPI, HTTPException, Response
 from pydantic import BaseModel, EmailStr, Field, StringConstraints
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ai, config, content
-from .db import Base, SessionLocal, engine, get_db, now
-from .evaluate import evaluate, placement_level, sample_answer, words_in
+from . import ai, config, content, faculty, rooms
+from .db import Base, SessionLocal, engine, now
+from .deps import (
+    Active, Db, SignedIn, day_start_utc, digest, is_adult, ist_now, may_use_ai, new_challenge,
+    today, use_one, used_today,
+)
+from .evaluate import Result, evaluate, placement_level, sample_answer, words_in
 from .mailer import send_code
 from .models import (
-    Answer, Challenge, Chat, College, DailyCount, Feedback, Keyword, LoginCode, LoginSession,
-    Message, Streak, Trigger, User,
+    Answer, Badge, Challenge, Chat, College, Feedback, Keyword, LevelChange, LoginCode,
+    LoginSession, Message, RoomMessage, Streak, Trigger, User,
 )
+from .streaks import add_to_streak, current_streak
 
 log = logging.getLogger("uvicorn.error")
 
@@ -49,6 +53,7 @@ def delete_old_data(db: Session) -> None:
     )
     db.execute(update(Trigger).where(Trigger.created_at < limit).values(snippet=""))
     db.execute(delete(Chat).where(Chat.created_at < limit))
+    db.execute(delete(RoomMessage).where(RoomMessage.created_at < limit))
     db.execute(delete(LoginSession).where(LoginSession.expires_at < now()))
     db.commit()
 
@@ -78,72 +83,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SpeakSpark API", lifespan=lifespan)
-Db = Annotated[Session, Depends(get_db)]
-
-
-# ---------- helpers ----------
-
-def digest(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def ist_now() -> datetime:
-    return now().replace(tzinfo=timezone.utc).astimezone(config.IST)
-
-
-def today() -> date:
-    return ist_now().date()
-
-
-def day_start_utc() -> datetime:
-    start = datetime.combine(today(), time(), tzinfo=config.IST)
-    return start.astimezone(timezone.utc).replace(tzinfo=None)
-
-
-def is_adult(born: date) -> bool:
-    day = today()
-    return day.year - born.year - ((day.month, day.day) < (born.month, born.day)) >= 18
-
-
-def used_today(db: Session, user: User, kind: str) -> int:
-    row = db.get(DailyCount, (user.id, today(), kind))
-    return row.count if row else 0
-
-
-def use_one(db: Session, user: User, kind: str, limit: int) -> bool:
-    """Count one use. False when today's limit is already reached."""
-    row = db.get(DailyCount, (user.id, today(), kind))
-    if row is None:
-        row = DailyCount(user_id=user.id, day=today(), kind=kind, count=0)
-        db.add(row)
-    if row.count >= limit:
-        return False
-    row.count += 1
-    db.commit()
-    return True
-
-
-def may_use_ai(db: Session, user: User) -> bool:
-    return ai.available() and use_one(db, user, "ai", config.AI_PER_DAY)
-
-
-def signed_in(db: Db, session: Annotated[str | None, Cookie()] = None) -> User:
-    found = db.get(LoginSession, digest(session)) if session else None
-    if not found or found.expires_at < now():
-        raise HTTPException(401, "Please sign in.")
-    return db.get_one(User, found.user_id)
-
-
-def active_user(user: Annotated[User, Depends(signed_in)]) -> User:
-    if not user.consent_at or not user.birth_date:
-        raise HTTPException(403, "Please complete the consent step first.")
-    if not is_adult(user.birth_date) and not user.parent_consent_at:
-        raise HTTPException(403, "A parent's consent is needed first.")
-    return user
-
-
-SignedIn = Annotated[User, Depends(signed_in)]
-Active = Annotated[User, Depends(active_user)]
+app.include_router(rooms.router)
+app.include_router(faculty.router)
 
 
 # ---------- account ----------
@@ -161,14 +102,21 @@ def health():
     return {"ok": True, "ai": ai.available()}
 
 
-@app.post("/auth/request-code", status_code=204)
+def college_for(db: Session, email: str) -> College | None:
+    domain = email.rsplit("@", 1)[1]
+    found = db.scalar(select(College).where(College.email_domain == domain))
+    if not found and config.DEMO:  # on your own computer, any address may sign in
+        found = db.scalar(select(College).order_by(College.id))
+    return found
+
+
+@app.post("/auth/request-code")
 def request_code(body: EmailIn, db: Db):
     email = body.email.lower()
-    domain = email.rsplit("@", 1)[1]
-    if not db.scalar(select(College).where(College.email_domain == domain)):
+    if not college_for(db, email):
         raise HTTPException(400, "This email is not from a registered college.")
     row = db.get(LoginCode, email)
-    if row and row.created_at > now() - timedelta(seconds=60):
+    if row and not config.DEMO and row.created_at > now() - timedelta(seconds=60):
         raise HTTPException(429, "A code was just sent. Please wait a minute.")
     code = f"{secrets.randbelow(10**6):06}"
     try:
@@ -178,6 +126,8 @@ def request_code(body: EmailIn, db: Db):
         raise HTTPException(503, "The code could not be sent. Please try again later.")
     db.merge(LoginCode(email=email, code_hash=digest(email + code), tries=0, created_at=now()))
     db.commit()
+    # No email is sent in demo mode, so the code is shown on the page instead
+    return {"demo_code": code if config.DEMO else None}
 
 
 @app.post("/auth/verify", status_code=204)
@@ -193,9 +143,7 @@ def verify(body: CodeIn, response: Response, db: Db):
     db.delete(row)
     user = db.scalar(select(User).where(User.email == email))
     if not user:
-        college = db.scalar(
-            select(College).where(College.email_domain == email.rsplit("@", 1)[1])
-        )
+        college = college_for(db, email)
         if not college:
             raise HTTPException(400, "This email is not from a registered college.")
         user = User(email=email, college_id=college.id)
@@ -226,6 +174,8 @@ def me(user: SignedIn):
     return {
         "email": user.email,
         "nickname": user.nickname,
+        "role": user.role,
+        "adult": bool(user.birth_date and is_adult(user.birth_date)),
         "level": user.level,
         "consented": bool(user.consent_at),
         "needs_parent": bool(
@@ -326,18 +276,6 @@ def placement(body: PlacementIn, user: Active, db: Db):
 
 
 # ---------- challenges ----------
-
-def new_challenge(db: Session, trigger: Trigger, prompt: str) -> Challenge:
-    db.add(trigger)
-    db.flush()
-    challenge = Challenge(
-        user_id=trigger.user_id, trigger_id=trigger.id, prompt_text=prompt,
-        expires_at=now() + timedelta(hours=config.CHALLENGE_HOURS),
-    )
-    db.add(challenge)
-    db.commit()
-    return challenge
-
 
 def daily_prompt(db: Session, user: User) -> str:
     done = db.scalar(
@@ -487,22 +425,48 @@ def skip(challenge_id: int, user: Active, db: Db):
     db.commit()
 
 
-def current_streak(row: Streak | None) -> int:
-    if not row or not row.last_active_date:
-        return 0
-    return row.current if row.last_active_date >= today() - timedelta(days=1) else 0
+def spoken_scores(user: User):
+    """Query for this student's passed spoken answers, newest first."""
+    return (
+        select(Feedback.score)
+        .join(Answer, Feedback.answer_id == Answer.id)
+        .join(Challenge, Answer.challenge_id == Challenge.id)
+        .where(Challenge.user_id == user.id, Answer.mode == "voice")
+        .order_by(Answer.id.desc())
+    )
 
 
-def add_to_streak(db: Session, user: User) -> int:
-    row = db.get(Streak, user.id)
-    if row is None:
-        row = Streak(user_id=user.id, current=0, best=0)
-        db.add(row)
-    if row.last_active_date != today():
-        row.current = current_streak(row) + 1
-        row.best = max(row.best, row.current)
-        row.last_active_date = today()
-    return row.current
+def level_up(db: Session, user: User) -> str | None:
+    """Move up when the last 10 answers at this level average 75 or more."""
+    levels = list(config.MIN_WORDS)
+    if user.level not in levels[:-1]:
+        return None
+    query = spoken_scores(user).limit(config.LEVEL_UP_ANSWERS)
+    since = db.scalar(select(func.max(LevelChange.created_at)).where(LevelChange.user_id == user.id))
+    if since:
+        query = query.where(Answer.created_at > since)
+    scores = db.scalars(query).all()
+    if len(scores) < config.LEVEL_UP_ANSWERS or sum(scores) / len(scores) < config.LEVEL_UP_SCORE:
+        return None
+    user.level = levels[levels.index(user.level) + 1]
+    db.add(LevelChange(user_id=user.id, level=user.level))
+    return user.level
+
+
+def new_badges(db: Session, user: User, result: Result, streak: int) -> list[str]:
+    total = db.scalar(select(func.count()).select_from(spoken_scores(user).order_by(None).subquery()))
+    earned = {
+        "first_answer": total >= 1,
+        "ten_answers": total >= 10,
+        "fifty_answers": total >= 50,
+        "streak_7": streak >= 7,
+        "streak_30": streak >= 30,
+        "score_90": result.ai_used and result.score >= 90,  # the basic check is too generous
+    }
+    have = set(db.scalars(select(Badge.kind).where(Badge.user_id == user.id)))
+    fresh = [kind for kind, done in earned.items() if done and kind not in have]
+    db.add_all(Badge(user_id=user.id, kind=kind) for kind in fresh)
+    return fresh
 
 
 @app.post("/challenges/{challenge_id}/answers")
@@ -536,9 +500,13 @@ def answer(challenge_id: int, body: AnswerIn, user: Active, db: Db):
         answer_id=row.id, score=result.score, grammar_fixes=result.grammar_fixes,
         filler_count=result.filler_count, wpm=result.wpm, tip=result.tip,
     ))
+    badges, promoted = [], None
     if body.mode == "voice":
         challenge.status = "passed"
         streak = add_to_streak(db, user)
+        db.flush()
+        badges = new_badges(db, user, result, streak)
+        promoted = level_up(db, user)
     else:  # Silent mode: the challenge stays open until the answer is spoken
         challenge.typed = True
         streak = current_streak(db.get(Streak, user.id))
@@ -547,6 +515,7 @@ def answer(challenge_id: int, body: AnswerIn, user: Active, db: Db):
         "passed": True, "score": result.score, "grammar_fixes": result.grammar_fixes,
         "filler_count": result.filler_count, "wpm": result.wpm, "tip": result.tip,
         "streak": streak, "needs_voice": body.mode == "text", "ai": result.ai_used,
+        "badges": badges, "new_level": promoted,
     }
 
 
@@ -561,7 +530,25 @@ def progress(user: Active, db: Db):
         .order_by(Answer.created_at.desc())
         .limit(20)
     ).all()
+
+    def week(start: int) -> dict:
+        """Answers and average score in the 7 days that began this many days ago."""
+        begin = now() - timedelta(days=start)
+        scores = db.scalars(
+            spoken_scores(user).where(
+                Answer.created_at > begin, Answer.created_at <= begin + timedelta(days=7)
+            )
+        ).all()
+        return {
+            "answers": len(scores), "average": round(sum(scores) / len(scores)) if scores else None
+        }
+
     return {
+        "this_week": week(7),
+        "last_week": week(14),
+        "badges": db.scalars(
+            select(Badge.kind).where(Badge.user_id == user.id).order_by(Badge.id)
+        ).all(),
         "level": user.level,
         "streak": current_streak(streak),
         "best_streak": streak.best if streak else 0,

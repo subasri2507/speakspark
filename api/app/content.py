@@ -21,6 +21,16 @@ DAILY = [
     "Tell me about a person who inspires you.",
 ]
 
+ROOM_TOPICS = [
+    "Which film should everyone watch this week, and why?",
+    "Rate your hostel or home food out of ten. What would you change?",
+    "What is the best place near your college to spend a free evening?",
+    "Which app could you not live without?",
+    "Exams or projects: which is a fairer way to test students?",
+    "What is one skill every student should learn before graduating?",
+    "Tell us about a festival at your home.",
+]
+
 KEYWORD_PROMPTS = {
     "help": ["Tell me about a time when you asked someone for help. What happened?",
              "What do you need help with right now? Explain the problem step by step."],

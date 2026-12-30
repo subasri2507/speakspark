@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, messageOf } from "@/lib/api";
 import { canListen, hush, say } from "@/lib/speech";
 import { Recorder } from "./Recorder";
+import { Rooms } from "./Rooms";
 
 type Persona = { id: string; name: string; about: string };
 type Line = { mine: boolean; text: string };
@@ -14,7 +15,7 @@ type Summary = {
   words: { word: string; meaning: string }[];
 };
 
-export function Gossip({ onChallenge }: { onChallenge: () => void }) {
+export function Gossip({ adult, onChallenge }: { adult: boolean; onChallenge: () => void }) {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [chat, setChat] = useState<{ id: number; name: string } | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
@@ -107,7 +108,9 @@ export function Gossip({ onChallenge }: { onChallenge: () => void }) {
     return (
       <section>
         <h1>Gossip Corner</h1>
-        <p>Relax and chat in English. Everyone here is an AI character, so nobody will judge you.</p>
+        <p>Relax and chat in English.</p>
+        <h2>AI characters</h2>
+        <p className="note">Not real people, so nobody will judge you.</p>
         <ul className="list">
           {personas.map((persona) => (
             <li key={persona.id}>
@@ -117,6 +120,12 @@ export function Gossip({ onChallenge }: { onChallenge: () => void }) {
           ))}
         </ul>
         {error && <p className="problem" role="alert">{error}</p>}
+        <h2>Student rooms</h2>
+        {adult ? (
+          <Rooms />
+        ) : (
+          <p className="note">Rooms with other students are for ages 18 and over.</p>
+        )}
       </section>
     );
 

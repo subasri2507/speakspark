@@ -1,20 +1,16 @@
-import logging
 import os
 import smtplib
 from email.message import EmailMessage
 
 from . import config
 
-log = logging.getLogger("uvicorn.error")
-
 
 def send_code(email: str, code: str) -> None:
     host = os.getenv("SMTP_HOST")
     if not host:
-        if config.PRODUCTION:
-            raise RuntimeError("SMTP_HOST is not set, so login codes cannot be sent")
-        log.info("Login code for %s: %s", email, code)
-        return
+        if config.DEMO:
+            return  # the page shows the code
+        raise RuntimeError("SMTP_HOST is not set, so login codes cannot be sent")
     message = EmailMessage()
     message["Subject"] = f"{code} is your SpeakSpark code"
     message["From"] = os.getenv("MAIL_FROM") or os.environ["SMTP_USER"]

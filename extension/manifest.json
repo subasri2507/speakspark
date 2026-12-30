@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "SpeakSpark",
+  "version": "0.1.0",
+  "description": "Select a job post, right-click, and practise speaking about it.",
+  "permissions": ["contextMenus", "activeTab"],
+  "background": { "service_worker": "background.js" }
+}

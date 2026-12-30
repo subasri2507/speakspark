@@ -11,6 +11,7 @@ export function Login({ onDone }: Done) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
+  const [demoCode, setDemoCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -23,7 +24,8 @@ export function Login({ onDone }: Done) {
         await api("/auth/verify", "POST", { email, code });
         onDone();
       } else {
-        await api("/auth/request-code", "POST", { email });
+        const reply = await api<{ demo_code: string | null }>("/auth/request-code", "POST", { email });
+        setDemoCode(reply.demo_code);
         setSent(true);
       }
     } catch (problem) {
@@ -42,10 +44,13 @@ export function Login({ onDone }: Done) {
         <p>Short speaking challenges every day, built from the jobs you’re looking at.</p>
       </section>
       <form className="stack" onSubmit={submit}>
-        <h2>{sent ? "Check your email" : "Sign in"}</h2>
+        <h2>{!sent ? "Sign in" : demoCode ? "Enter your code" : "Check your email"}</h2>
         {sent ? (
           <>
-            <label htmlFor="code">6-digit code sent to {email}</label>
+            {demoCode && (
+              <p className="notice">Demo on this computer: no email is sent. Your code is <strong>{demoCode}</strong>.</p>
+            )}
+            <label htmlFor="code">{demoCode ? "6-digit code" : `6-digit code sent to ${email}`}</label>
             <input
               id="code"
               inputMode="numeric"
@@ -115,6 +120,11 @@ export function Consent({ onDone }: Done) {
         <li>
           The text, without your name or email, may be sent to an outside AI service to check it. Don’t
           share private details in answers or chats.
+        </li>
+        <li>If you join a class, your teacher sees your email, scores and activity, but not your answers.</li>
+        <li>
+          Messages in student rooms show your nickname. If someone reports one, faculty at your
+          college can read it.
         </li>
         <li>You can delete everything at any time in Settings.</li>
       </ul>

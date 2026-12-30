@@ -21,6 +21,10 @@ def _database_url() -> str:
 
 DATABASE_URL = _database_url()
 
+# Running on your own computer: any email may sign in and its code is shown on the page.
+# Never true with an online database, even if ENV was left out.
+DEMO = not PRODUCTION and DATABASE_URL.startswith("sqlite")
+
 # Limits from spec.md
 MIN_WORDS = {"A2": 10, "B1": 20, "B2": 30, "C1": 45}
 MAX_TRIES = 3
@@ -34,3 +38,8 @@ AI_PER_DAY = 30
 CHALLENGE_HOURS = 24
 RETENTION_DAYS = 90
 SESSION_DAYS = 30
+LEVEL_UP_ANSWERS = 10
+LEVEL_UP_SCORE = 75
+ROOM_MESSAGES_PER_MINUTE = 8
+REPORTS_TO_HIDE = 2
+INACTIVE_DAYS = 7

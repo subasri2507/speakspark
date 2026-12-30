@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FacultyHome } from "@/components/FacultyHome";
 import { Gossip } from "@/components/Gossip";
-import { Jobs } from "@/components/Jobs";
+import { Jobs, type Job } from "@/components/Jobs";
 import { Practice } from "@/components/Practice";
 import { Progress } from "@/components/Progress";
 import { Settings } from "@/components/Settings";
@@ -13,9 +14,33 @@ import { hush, say } from "@/lib/speech";
 const TABS = ["Practice", "Jobs", "Gossip", "Progress", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
+/** A job post sent by the phone's Share menu (?text=) or the browser extension (#text=). */
+function takeSharedJob(): Job | null {
+  const params = new URLSearchParams(location.search || location.hash.slice(1));
+  const text = [params.get("text"), params.get("url")].filter(Boolean).join("\n");
+  if (!text) return null;
+  history.replaceState(null, "", "/");
+  return { title: (params.get("title") ?? "").slice(0, 120), text: text.slice(0, 20000) };
+}
+
+function alertFor(prompt: string) {
+  if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const note = new Notification("Your speaking challenge", { body: prompt });
+    note.onclick = () => window.focus();
+  } catch {
+    // Android Chrome only allows alerts from a service worker
+  }
+}
+
 export default function Page() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [error, setError] = useState("");
+  const [shared, setShared] = useState<Job | null>(null);
+  useEffect(() => {
+    const job = takeSharedJob();
+    if (job) setShared(job);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -51,12 +76,16 @@ export default function Page() {
         <button onClick={load}>Check again</button>
       </main>
     );
+  if (me.role === "faculty") return <FacultyHome onLeave={() => setMe(null)} />;
   if (!me.level) return <Placement onDone={load} />;
-  return <Home me={me} reloadMe={load} onLeave={() => setMe(null)} />;
+  return <Home shared={shared} me={me} reloadMe={load} onLeave={() => setMe(null)} />;
 }
 
-function Home({ me, reloadMe, onLeave }: { me: Me; reloadMe: () => Promise<void>; onLeave: () => void }) {
-  const [tab, setTab] = useState<Tab>("Practice");
+function Home({ me, shared, reloadMe, onLeave }: {
+  me: Me;
+  shared: Job | null;
+  reloadMe: () => Promise<void>; onLeave: () => void }) {
+  const [tab, setTab] = useState<Tab>(shared ? "Jobs" : "Practice");
   const [list, setList] = useState<ChallengeList | null>(null);
   const [error, setError] = useState("");
   const spoken = useRef(new Set<string>());
@@ -74,6 +103,7 @@ function Home({ me, reloadMe, onLeave }: { me: Me; reloadMe: () => Promise<void>
       if (!spoken.current.has(`${challenge.id}`)) {
         spoken.current.add(`${challenge.id}`);
         say(challenge.prompt);
+        alertFor(challenge.prompt);
       }
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 401) onLeave();
@@ -105,8 +135,8 @@ function Home({ me, reloadMe, onLeave }: { me: Me; reloadMe: () => Promise<void>
       <main className="narrow">
         {error && <p className="problem" role="alert">{error}</p>}
         {tab === "Practice" && <Practice list={list} reload={reload} />}
-        {tab === "Jobs" && <Jobs onChallenge={async () => { setTab("Practice"); await reload(); }} />}
-        {tab === "Gossip" && <Gossip onChallenge={reload} />}
+        {tab === "Jobs" && <Jobs shared={shared} onChallenge={async () => { setTab("Practice"); await reload(); }} />}
+        {tab === "Gossip" && <Gossip adult={me.adult} onChallenge={reload} />}
         {tab === "Progress" && <Progress />}
         {tab === "Settings" && <Settings me={me} onChange={reloadMe} onLeave={onLeave} />}
       </main>

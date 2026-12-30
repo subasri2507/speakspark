@@ -7,6 +7,7 @@ const figtree = Figtree({ subsets: ["latin"] });
 export const metadata: Metadata = {
   title: "SpeakSpark",
   description: "Daily spoken English practice for students",
+  icons: "/icon.svg",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

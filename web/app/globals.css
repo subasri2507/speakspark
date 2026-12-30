@@ -20,6 +20,7 @@ h2 { font-size: 21px; line-height: 1.2; margin: 32px 0 8px; }
 p { margin: 0 0 14px; overflow-wrap: anywhere; }
 ul { padding-left: 20px; }
 li { margin-bottom: 8px; }
+a { color: var(--main); }
 small, .note { color: var(--soft); font-size: 15px; }
 
 header {
@@ -117,3 +118,14 @@ dd { margin: 0; }
 .bars p { margin: 4px 0 0; }
 .bar { display: flex; align-items: center; gap: 10px; }
 .bar span { display: block; height: 18px; border-radius: 9px; background: var(--main); }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.badges span { background: var(--sun); color: var(--on-sun); font-weight: 700; padding: 4px 14px; border-radius: 99px; }
+.said { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 14px; }
+.said p { width: 100%; margin: 2px 0 0; }
+.said strong { font-size: 15px; }
+.said button { min-height: 24px; font-size: 14px; }
+.wide { max-width: 1000px; margin: 0 auto; padding: clamp(24px, 5vw, 48px) 16px 64px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 16px; }
+th, td { text-align: left; padding: 10px 14px 10px 0; border-bottom: 1.5px solid var(--line); white-space: nowrap; }
+.late { color: var(--red); font-weight: 600; }
